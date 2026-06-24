@@ -39,10 +39,64 @@ type Assignment struct {
 	Value Expr
 }
 
+// Param is a function/mixin parameter, optionally with a default value or
+// marked as a rest parameter (which collects the remaining arguments as a list).
+type Param struct {
+	Name    string
+	Default Expr // nil if no default
+	Rest    bool
+}
+
+// FuncDef defines a function or mixin. The two share definition syntax; whether
+// a callee behaves as a value-returning function or a declaration-emitting mixin
+// is decided at the call site by how it is used.
+type FuncDef struct {
+	Name   string
+	Params []Param
+	Body   []Stmt
+}
+
+// MixinCall invokes a function/mixin in statement position (emitting its body),
+// e.g. `clearfix()` or `+button(blue)`.
+type MixinCall struct {
+	Name string
+	Args []Expr
+}
+
+// CondBranch is one `if`/`else if` arm: a condition and the body to run if true.
+type CondBranch struct {
+	Cond Expr
+	Body []Stmt
+}
+
+// If is an if/else-if/else chain. Else is the final else body (nil if absent).
+type If struct {
+	Branches []CondBranch
+	Else     []Stmt
+}
+
+// For is a `for val in expr` or `for key, val in expr` loop.
+type For struct {
+	Index    string // optional index/key variable name ("" if absent)
+	Value    string // value variable name
+	Iterable Expr
+	Body     []Stmt
+}
+
+// Return yields a value from a function body.
+type Return struct {
+	Value Expr
+}
+
 func (*Stylesheet) stmtNode()  {}
 func (*RuleSet) stmtNode()     {}
 func (*Declaration) stmtNode() {}
 func (*Assignment) stmtNode()  {}
+func (*FuncDef) stmtNode()     {}
+func (*MixinCall) stmtNode()   {}
+func (*If) stmtNode()          {}
+func (*For) stmtNode()         {}
+func (*Return) stmtNode()      {}
 
 // --- Expressions ---
 

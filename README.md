@@ -8,12 +8,15 @@ A pure-Go compiler for the [Stylus](https://stylus-lang.com/) (`.styl`) CSS prep
 
 ## Status
 
-Under active development. The compiler currently supports a vertical slice of Stylus:
+Under active development. The compiler currently supports:
 
 - Indentation-based nesting with `&` parent references and pseudo-class attachment
 - Compile-time **variables** (inlined, with lexical scoping) and `?=` conditional assignment
 - Unit-aware **arithmetic** (`+ - * / %`) and comparisons
 - Comma and space **value lists**
+- **Control flow**: `if` / `else if` / `else` / `unless`, and `for … in` loops
+- User-defined **functions** (return values) and **mixins** (emit declarations/rules),
+  with default and rest (`args…`) parameters, in single-line and block forms
 - **Built-in functions** (currently `rgb`, `rgba`, `unit`; full library in progress)
 - Unknown functions pass through as literal CSS (`translateX(10px)`, `url(...)`)
 - Pretty and **compressed** output, plus an optional duplicate-rule **merge** pass
@@ -101,7 +104,7 @@ Packages live under `internal/`: `token`, `lexer`, `ast`, `parser`, `value`, `ev
 ## Roadmap
 
 - [x] **M1** Vertical slice: lexer, parser, scoped evaluator, arithmetic, nesting, one builtin
-- [ ] **M2** Control flow (`if`/`else`/`for`) and parametric functions & mixins
+- [x] **M2** Control flow (`if`/`else`/`for`) and parametric functions & mixins
 - [ ] **M3** Full built-in function library (color / math / list / string / type)
 - [ ] **M4** Interpolation, `@extend` / placeholder selectors, `@import`
 - [ ] **M5** At-rules (`@media`, `@keyframes`, …), compress parity, brace syntax, sourcemaps

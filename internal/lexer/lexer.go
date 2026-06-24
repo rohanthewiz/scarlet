@@ -141,6 +141,14 @@ func (l *lexer) scanIdent() {
 // scanOperator handles operators and punctuation, preferring two-character forms.
 func (l *lexer) scanOperator() error {
 	col := l.pos + 1
+
+	// Ellipsis (rest parameter): ...
+	if l.src[l.pos] == '.' && l.peek(1) == '.' && l.peek(2) == '.' {
+		l.toks = append(l.toks, token.Token{Kind: token.ELLIPSIS, Text: "...", Line: l.line, Col: col})
+		l.pos += 3
+		return nil
+	}
+
 	two := ""
 	if l.pos+1 < len(l.src) {
 		two = string(l.src[l.pos : l.pos+2])

@@ -24,26 +24,25 @@ type evaluator struct {
 	rules []*css.Rule // output rules in encounter order
 }
 
+// execCtx captures where statements emit while a block executes: the active
+// variable/function scope, the rule that declarations append to (nil when not
+// inside a selector), and the selector context for nested rulesets. ret/returned
+// carry a function body's return value.
+type execCtx struct {
+	scope    *Scope
+	rule     *css.Rule
+	parents  []string
+	ret      value.Value
+	returned bool
+}
+
 // Evaluate evaluates a stylesheet and returns the rendered CSS.
 func Evaluate(sheet *ast.Stylesheet, opts Options) (string, error) {
 	ev := &evaluator{opts: opts}
-	scope := NewScope()
+	ctx := &execCtx{scope: NewScope()}
 
-	for _, stmt := range sheet.Statements {
-		switch s := stmt.(type) {
-		case *ast.Assignment:
-			if err := ev.evalAssignment(s, scope); err != nil {
-				return "", err
-			}
-		case *ast.RuleSet:
-			if err := ev.evalRuleSet(s, scope, nil); err != nil {
-				return "", err
-			}
-		case *ast.Declaration:
-			return "", fmt.Errorf("property %q must appear inside a selector", s.Property)
-		default:
-			return "", fmt.Errorf("unsupported top-level statement %T", stmt)
-		}
+	if err := ev.execBlock(sheet.Statements, ctx); err != nil {
+		return "", err
 	}
 
 	rules := ev.rules
@@ -56,6 +55,65 @@ func Evaluate(sheet *ast.Stylesheet, opts Options) (string, error) {
 		sheetOut.Nodes = append(sheetOut.Nodes, r)
 	}
 	return sheetOut.Render(opts.Pretty), nil
+}
+
+// execBlock executes a list of statements within ctx, stopping early if a return
+// fires.
+func (ev *evaluator) execBlock(stmts []ast.Stmt, ctx *execCtx) error {
+	for _, stmt := range stmts {
+		if ctx.returned {
+			return nil
+		}
+		if err := ev.execStmt(stmt, ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (ev *evaluator) execStmt(stmt ast.Stmt, ctx *execCtx) error {
+	switch s := stmt.(type) {
+	case *ast.Assignment:
+		return ev.evalAssignment(s, ctx.scope)
+	case *ast.Declaration:
+		if ctx.rule == nil {
+			return fmt.Errorf("property %q must appear inside a selector", s.Property)
+		}
+		v, err := ev.evalExpr(s.Value, ctx.scope)
+		if err != nil {
+			return err
+		}
+		ctx.rule.Statements = append(ctx.rule.Statements, &css.Statement{
+			Property: s.Property,
+			Value:    v.CSS(ev.opts.Pretty),
+		})
+		return nil
+	case *ast.RuleSet:
+		return ev.evalRuleSet(s, ctx)
+	case *ast.FuncDef:
+		ctx.scope.SetFunc(s.Name, &Closure{Def: s, Scope: ctx.scope})
+		return nil
+	case *ast.MixinCall:
+		return ev.evalMixinCall(s, ctx)
+	case *ast.If:
+		return ev.evalIf(s, ctx)
+	case *ast.For:
+		return ev.evalFor(s, ctx)
+	case *ast.Return:
+		if s.Value == nil {
+			ctx.ret = value.Null{}
+		} else {
+			v, err := ev.evalExpr(s.Value, ctx.scope)
+			if err != nil {
+				return err
+			}
+			ctx.ret = v
+		}
+		ctx.returned = true
+		return nil
+	default:
+		return fmt.Errorf("unsupported statement %T", stmt)
+	}
 }
 
 func (ev *evaluator) evalAssignment(a *ast.Assignment, scope *Scope) error {
@@ -72,37 +130,145 @@ func (ev *evaluator) evalAssignment(a *ast.Assignment, scope *Scope) error {
 
 // evalRuleSet resolves a ruleset's selectors against its parents, emits a rule
 // for its own declarations, and recurses into nested rulesets.
-func (ev *evaluator) evalRuleSet(rs *ast.RuleSet, scope *Scope, parents []string) error {
-	combined := combineSelectors(parents, rs.Selectors, ev.opts.Pretty)
+func (ev *evaluator) evalRuleSet(rs *ast.RuleSet, ctx *execCtx) error {
+	combined := combineSelectors(ctx.parents, rs.Selectors, ev.opts.Pretty)
 
 	rule := &css.Rule{Selector: joinSelectors(combined, ev.opts.Pretty)}
 	ev.rules = append(ev.rules, rule)
 
-	child := scope.Child()
-	for _, stmt := range rs.Body {
-		switch s := stmt.(type) {
-		case *ast.Assignment:
-			if err := ev.evalAssignment(s, child); err != nil {
-				return err
-			}
-		case *ast.Declaration:
-			v, err := ev.evalExpr(s.Value, child)
-			if err != nil {
-				return err
-			}
-			rule.Statements = append(rule.Statements, &css.Statement{
-				Property: s.Property,
-				Value:    v.CSS(ev.opts.Pretty),
-			})
-		case *ast.RuleSet:
-			if err := ev.evalRuleSet(s, child, combined); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("unsupported statement %T in rule %q", stmt, rule.Selector)
+	child := &execCtx{scope: ctx.scope.Child(), rule: rule, parents: combined}
+	if err := ev.execBlock(rs.Body, child); err != nil {
+		return err
+	}
+	// Propagate a return that fired inside the ruleset body (e.g. within a function).
+	if child.returned {
+		ctx.ret = child.ret
+		ctx.returned = true
+	}
+	return nil
+}
+
+// evalIf evaluates the first true branch (or the else body) in the current
+// context, so its declarations/assignments take effect where the if appears.
+func (ev *evaluator) evalIf(s *ast.If, ctx *execCtx) error {
+	for _, br := range s.Branches {
+		cond, err := ev.evalExpr(br.Cond, ctx.scope)
+		if err != nil {
+			return err
+		}
+		if value.Truthy(cond) {
+			return ev.execBlock(br.Body, ctx)
+		}
+	}
+	if s.Else != nil {
+		return ev.execBlock(s.Else, ctx)
+	}
+	return nil
+}
+
+// evalFor iterates the value list, binding the loop variable(s) and running the
+// body once per item in the current context.
+func (ev *evaluator) evalFor(s *ast.For, ctx *execCtx) error {
+	iter, err := ev.evalExpr(s.Iterable, ctx.scope)
+	if err != nil {
+		return err
+	}
+	for idx, item := range iterItems(iter) {
+		if s.Index != "" {
+			ctx.scope.Set(s.Index, &value.Number{Num: float64(idx)})
+		}
+		ctx.scope.Set(s.Value, item)
+		if err := ev.execBlock(s.Body, ctx); err != nil {
+			return err
+		}
+		if ctx.returned {
+			break
 		}
 	}
 	return nil
+}
+
+// evalMixinCall invokes a function/mixin in statement position, emitting its body
+// into the current rule and selector context.
+func (ev *evaluator) evalMixinCall(s *ast.MixinCall, ctx *execCtx) error {
+	cl, ok := ctx.scope.GetFunc(s.Name)
+	if !ok {
+		return fmt.Errorf("undefined mixin %q", s.Name)
+	}
+	args, err := ev.evalArgs(s.Args, ctx.scope)
+	if err != nil {
+		return err
+	}
+	_, err = ev.invoke(cl, args, ctx.rule, ctx.parents)
+	return err
+}
+
+// invoke runs a closure's body. emitRule/emitParents are the caller's emission
+// context for mixin (statement) use; pass nil for a pure function (expression)
+// call. The return value is the body's `return` value, or Null if none.
+func (ev *evaluator) invoke(cl *Closure, args []value.Value, emitRule *css.Rule, emitParents []string) (value.Value, error) {
+	fscope := cl.Scope.Child()
+	if err := ev.bindParams(fscope, cl.Def.Params, args); err != nil {
+		return nil, err
+	}
+	fctx := &execCtx{scope: fscope, rule: emitRule, parents: emitParents}
+	if err := ev.execBlock(cl.Def.Body, fctx); err != nil {
+		return nil, err
+	}
+	if fctx.ret != nil {
+		return fctx.ret, nil
+	}
+	return value.Null{}, nil
+}
+
+// bindParams binds call arguments to parameters, honoring defaults and a trailing
+// rest parameter.
+func (ev *evaluator) bindParams(scope *Scope, params []ast.Param, args []value.Value) error {
+	ai := 0
+	for _, p := range params {
+		switch {
+		case p.Rest:
+			var rest []value.Value
+			if ai < len(args) {
+				rest = args[ai:]
+			}
+			scope.Set(p.Name, &value.List{Items: rest, Comma: true})
+			ai = len(args)
+		case ai < len(args):
+			scope.Set(p.Name, args[ai])
+			ai++
+		case p.Default != nil:
+			dv, err := ev.evalExpr(p.Default, scope)
+			if err != nil {
+				return err
+			}
+			scope.Set(p.Name, dv)
+		default:
+			scope.Set(p.Name, value.Null{})
+		}
+	}
+	return nil
+}
+
+func (ev *evaluator) evalArgs(exprs []ast.Expr, scope *Scope) ([]value.Value, error) {
+	args := make([]value.Value, len(exprs))
+	for i, e := range exprs {
+		v, err := ev.evalExpr(e, scope)
+		if err != nil {
+			return nil, err
+		}
+		args[i] = v
+	}
+	return args, nil
+}
+
+// iterItems returns the items a for-loop should iterate: a list's elements, or
+// the single value itself.
+func iterItems(v value.Value) []value.Value {
+	if l, ok := v.(*value.List); ok {
+		return l.Items
+	}
+	return []value.Value{v}
 }
 
 // --- expression evaluation ---
@@ -116,6 +282,15 @@ func (ev *evaluator) evalExpr(e ast.Expr, scope *Scope) (value.Value, error) {
 	case *ast.StringLit:
 		return &value.Str{Val: x.Value, Quote: x.Quote}, nil
 	case *ast.Ident:
+		// Boolean/null literals.
+		switch x.Name {
+		case "true":
+			return &value.Bool{Val: true}, nil
+		case "false":
+			return &value.Bool{Val: false}, nil
+		case "null":
+			return value.Null{}, nil
+		}
 		// Variable reference inlines its value; otherwise it's a bare keyword.
 		if v, ok := scope.Get(x.Name); ok {
 			return v, nil
@@ -227,6 +402,11 @@ func (ev *evaluator) evalCall(c *ast.Call, scope *Scope) (value.Value, error) {
 			return nil, err
 		}
 		args[i] = v
+	}
+
+	// User-defined function takes precedence (it can shadow a built-in).
+	if cl, ok := scope.GetFunc(c.Name); ok {
+		return ev.invoke(cl, args, nil, nil)
 	}
 
 	if fn, ok := builtin.Lookup(c.Name); ok {

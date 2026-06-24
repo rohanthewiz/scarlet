@@ -47,6 +47,7 @@ const (
 	COLON    // :
 	SEMI     // ;
 	AMP      // &  (parent-selector reference)
+	ELLIPSIS // ... (rest parameter)
 
 	COMMENT // /* ... */ block comment, preserved in output
 )
@@ -67,7 +68,7 @@ var kindNames = map[Kind]string{
 	SLASH: "SLASH", PERCENT: "PERCENT", EQ: "EQ", NEQ: "NEQ", LT: "LT", GT: "GT",
 	LE: "LE", GE: "GE", AND: "AND", OR: "OR", NOT: "NOT",
 	LPAREN: "LPAREN", RPAREN: "RPAREN", LBRACKET: "LBRACKET", RBRACKET: "RBRACKET",
-	COMMA: "COMMA", COLON: "COLON", SEMI: "SEMI", AMP: "AMP", COMMENT: "COMMENT",
+	COMMA: "COMMA", COLON: "COLON", SEMI: "SEMI", AMP: "AMP", ELLIPSIS: "ELLIPSIS", COMMENT: "COMMENT",
 }
 
 // String returns the token kind's name (handy in tests and errors).
