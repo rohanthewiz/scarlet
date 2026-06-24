@@ -1,0 +1,96 @@
+// Package ast defines the abstract syntax tree produced by the parser.
+//
+// The tree has two layers: block-level statements (Stmt) that form the
+// indentation structure, and expressions (Expr) that appear on the right-hand
+// side of declarations, assignments, and call arguments.
+package ast
+
+import "github.com/rohanthewiz/go-styl/internal/token"
+
+// Stmt is a block-level statement node.
+type Stmt interface{ stmtNode() }
+
+// Expr is an expression node.
+type Expr interface{ exprNode() }
+
+// --- Statements ---
+
+// Stylesheet is the root node: an ordered list of top-level statements.
+type Stylesheet struct {
+	Statements []Stmt
+}
+
+// RuleSet is a selector (or comma-separated group) with a nested body.
+type RuleSet struct {
+	Selectors []string // raw selector strings, e.g. ["a", "p"] or ["&:hover"]
+	Body      []Stmt
+}
+
+// Declaration is a CSS property assignment, e.g. `color blue` or `width base * 2`.
+type Declaration struct {
+	Property string
+	Value    Expr
+}
+
+// Assignment binds a variable, e.g. `base = 10px` or `x ?= 1`.
+type Assignment struct {
+	Name  string
+	Op    token.Kind // token.ASSIGN or token.ASSIGNQ
+	Value Expr
+}
+
+func (*Stylesheet) stmtNode()  {}
+func (*RuleSet) stmtNode()     {}
+func (*Declaration) stmtNode() {}
+func (*Assignment) stmtNode()  {}
+
+// --- Expressions ---
+
+// NumberLit is a numeric literal with an optional unit, e.g. "10px" or "1.5".
+type NumberLit struct{ Text string }
+
+// ColorLit is a hex color literal including the leading '#'.
+type ColorLit struct{ Text string }
+
+// StringLit is a quoted string literal (quotes stripped).
+type StringLit struct {
+	Value string
+	Quote rune
+}
+
+// Ident is a bare word: either a variable reference or a CSS keyword (blue, solid).
+type Ident struct{ Name string }
+
+// Unary is a prefix operation, e.g. -x or !cond.
+type Unary struct {
+	Op token.Kind
+	X  Expr
+}
+
+// Binary is an infix operation, e.g. a * b or a == b.
+type Binary struct {
+	Op   token.Kind
+	L, R Expr
+}
+
+// Call is a function/mixin invocation, e.g. rgba(0, 0, 0, 0.5).
+type Call struct {
+	Name string
+	Args []Expr
+}
+
+// List is a space- or comma-separated sequence of expressions,
+// e.g. `1px solid black` (space) or `a, b` (comma).
+type List struct {
+	Items []Expr
+	Comma bool // true for comma-separated, false for space-separated
+}
+
+func (*NumberLit) exprNode() {}
+func (*ColorLit) exprNode()  {}
+func (*StringLit) exprNode() {}
+func (*Ident) exprNode()     {}
+func (*Unary) exprNode()     {}
+func (*Binary) exprNode()    {}
+func (*Call) exprNode()      {}
+func (*List) exprNode()      {}

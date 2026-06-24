@@ -1,156 +1,111 @@
-# scarlet
+# go-styl
 
-[![Godoc][godoc-image]][godoc-url]
-[![Report][report-image]][report-url]
-[![Tests][tests-image]][tests-url]
-[![Coverage][coverage-image]][coverage-url]
-[![Sponsor][sponsor-image]][sponsor-url]
+A pure-Go compiler for the [Stylus](https://stylus-lang.com/) (`.styl`) CSS preprocessor — no Node.js, no cgo, zero external dependencies.
 
-Generates CSS from `.scarlet` files. Very similar to Stylus, but with higher compression.
+> Forked from [aerogo/scarlet](https://github.com/aerogo/scarlet) and rebuilt around a real
+> lexer → AST → evaluator pipeline so it can target the full Stylus language rather than a
+> Stylus-inspired subset.
+
+## Status
+
+Under active development. The compiler currently supports a vertical slice of Stylus:
+
+- Indentation-based nesting with `&` parent references and pseudo-class attachment
+- Compile-time **variables** (inlined, with lexical scoping) and `?=` conditional assignment
+- Unit-aware **arithmetic** (`+ - * / %`) and comparisons
+- Comma and space **value lists**
+- **Built-in functions** (currently `rgb`, `rgba`, `unit`; full library in progress)
+- Unknown functions pass through as literal CSS (`translateX(10px)`, `url(...)`)
+- Pretty and **compressed** output, plus an optional duplicate-rule **merge** pass
+
+See [the roadmap](#roadmap) for what's next.
 
 ## Installation
 
 ```shell
-go get -u github.com/aerogo/scarlet/...
+go get github.com/rohanthewiz/go-styl
 ```
+
+## Library usage
+
+```go
+import styl "github.com/rohanthewiz/go-styl"
+
+css, err := styl.Compile(src, styl.Options{Pretty: true})
+// or styl.CompileFile("styles.styl", opts) / styl.CompileReader(r, opts)
+```
+
+`Options`:
+
+| Field | Meaning |
+| --- | --- |
+| `Pretty` | Expanded, human-readable output (otherwise compressed). |
+| `MergeDuplicates` | Fold rules with identical bodies into one selector group. |
+| `IncludePaths` | Directories searched for `@import` (reserved). |
 
 ## CLI
 
-If you're looking for the official compiler, please install [pack](https://github.com/aerogo/pack).
-
-The CLI tool included in this repo offers a check to see if your classes are referenced or not via `scarlet -check`.
-
-## Basic usage
-
-```scarlet
-body
-	color black
-	font-size 100%
-	padding 1rem
+```shell
+go run ./cmd/styl input.styl            # pretty CSS to stdout
+go run ./cmd/styl -compress input.styl  # minified
+go run ./cmd/styl -merge input.styl     # merge duplicate rule bodies
+go run ./cmd/styl -o out.css input.styl # write to a file
 ```
 
-## State
+## Example
 
-```scarlet
-a
-	color blue
-
-	:hover
-		color red
-```
-
-## Classes
-
-```scarlet
-a
-	color blue
-
-	// "active" elements inside a link
-	.active
-		color red
-
-	// links that have the "active" class
-	&.active
-		color red
-```
-
-## Multiple selectors
-
-```scarlet
-// All in one line
-h1, h2, h3
-	color orange
-
-// Split over multiple lines
-h4,
-h5,
-h6
-	color purple
-```
-
-## Variables
-
-```scarlet
-text-color = black
-transition-speed = 200ms
+```stylus
+base = 10px
 
 body
-	font-size 100%
-	color text-color
+  width base * 2
+  color rgba(0, 0, 0, 0.5)
 
-a
-	color blue
-	transition color transition-speed ease
-	
-	:hover
-		color red
+  a
+    color blue
+
+    &:hover
+      color red
 ```
 
-## Mixins
+compiles to:
 
-```scarlet
-mixin horizontal
-	display flex
-	flex-direction row
+```css
+body {
+	width: 20px;
+	color: rgba(0,0,0,0.5);
+}
 
-mixin vertical
-	display flex
-	flex-direction column
+body a {
+	color: blue;
+}
+
+body a:hover {
+	color: red;
+}
 ```
 
-Mixins can be used like this:
+## Architecture
 
-```scarlet
-#sidebar
-	vertical
+```
+.styl  →  parser (indentation line-tree + Pratt expression parser)
+       →  ast
+       →  eval (lexical scope, variable inlining, arithmetic, builtins)
+       →  css (rule tree → render, optional duplicate merge)
+       →  CSS
 ```
 
-## Animations
+Packages live under `internal/`: `token`, `lexer`, `ast`, `parser`, `value`, `eval`,
+`builtin`, `css`.
 
-```scarlet
-animation rotate
-	0%
-		transform rotateZ(0)
-	100%
-		transform rotateZ(360deg)
+## Roadmap
 
-animation pulse
-	0%, 100%
-		transform scale3D(0.4, 0.4, 0.4)
-	50%
-		transform scale3D(0.9, 0.9, 0.9)
-```
+- [x] **M1** Vertical slice: lexer, parser, scoped evaluator, arithmetic, nesting, one builtin
+- [ ] **M2** Control flow (`if`/`else`/`for`) and parametric functions & mixins
+- [ ] **M3** Full built-in function library (color / math / list / string / type)
+- [ ] **M4** Interpolation, `@extend` / placeholder selectors, `@import`
+- [ ] **M5** At-rules (`@media`, `@keyframes`, …), compress parity, brace syntax, sourcemaps
 
-## Quick media queries
+## License
 
-```scarlet
-body
-	vertical
-
-> 800px
-	body
-		horizontal
-```
-
-## Style
-
-Please take a look at the [style guidelines](https://github.com/akyoto/quality/blob/master/STYLE.md) if you'd like to make a pull request.
-
-## Sponsors
-
-| [![Cedric Fung](https://avatars3.githubusercontent.com/u/2269238?s=70&v=4)](https://github.com/cedricfung) | [![Scott Rayapoullé](https://avatars3.githubusercontent.com/u/11772084?s=70&v=4)](https://github.com/soulcramer) | [![Eduard Urbach](https://avatars3.githubusercontent.com/u/438936?s=70&v=4)](https://twitter.com/eduardurbach) |
-| --- | --- | --- |
-| [Cedric Fung](https://github.com/cedricfung) | [Scott Rayapoullé](https://github.com/soulcramer) | [Eduard Urbach](https://eduardurbach.com) |
-
-Want to see [your own name here?](https://github.com/users/akyoto/sponsorship)
-
-[godoc-image]: https://godoc.org/github.com/aerogo/scarlet?status.svg
-[godoc-url]: https://godoc.org/github.com/aerogo/scarlet
-[report-image]: https://goreportcard.com/badge/github.com/aerogo/scarlet
-[report-url]: https://goreportcard.com/report/github.com/aerogo/scarlet
-[tests-image]: https://cloud.drone.io/api/badges/aerogo/scarlet/status.svg
-[tests-url]: https://cloud.drone.io/aerogo/scarlet
-[coverage-image]: https://codecov.io/gh/aerogo/scarlet/graph/badge.svg
-[coverage-url]: https://codecov.io/gh/aerogo/scarlet
-[sponsor-image]: https://img.shields.io/badge/github-donate-green.svg
-[sponsor-url]: https://github.com/users/akyoto/sponsorship
+See [LICENSE](LICENSE).
